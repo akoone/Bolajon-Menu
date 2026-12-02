@@ -4,6 +4,10 @@ keep_vars = true
 main = "src/worker.js"
 compatibility_date = "2025-06-01"
 
+# Printable PDFs and other static files
+[assets]
+directory = "./public"
+
 # Stores the ticks and the list of approved people
 [[kv_namespaces]]
 binding = "KV"

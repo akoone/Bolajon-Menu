@@ -250,8 +250,8 @@ const menuButton = (env, cfg, chatId, lang) => {
 };
 const LANG_KB = { inline_keyboard: [[{ text: "🇺🇿 O'zbekcha", callback_data: 'lg|uz' }, { text: '🇬🇧 English', callback_data: 'lg|en' }]] };
 const helpText = (lang) => T(lang,
-  "Assalomu alaykum! 🌷 Har kuni soat 12:00, 16:00 va 20:00 da bugungi menyu keladi. Tugmani bosib ro'yxatni oching va tayyor bo'lgan ovqatni belgilang.\n\n/bugun — bugungi ro'yxat\n/ertaga — ertangi menyu\n/til — tilni tanlash",
-  'Assalamu alaykum! 🌷 Every day at 12:00, 16:00 and 20:00 you get today\'s menu. Press the button to open the list and tick each food when it is ready.\n\n/today — today\'s list\n/tomorrow — tomorrow\'s menu\n/language — choose the language');
+  "Assalomu alaykum! 🌷 Har kuni soat 12:00, 16:00 va 20:00 da bugungi menyu keladi. Tugmani bosib ro'yxatni oching va tayyor bo'lgan ovqatni belgilang.\n\n/bugun — bugungi ro'yxat\n/ertaga — ertangi menyu\n/menyu — oylik jadval (PDF)\n/til — tilni tanlash",
+  'Assalamu alaykum! 🌷 Every day at 12:00, 16:00 and 20:00 you get today\'s menu. Press the button to open the list and tick each food when it is ready.\n\n/today — today\'s list\n/tomorrow — tomorrow\'s menu\n/menu — month table (PDF)\n/language — choose the language');
 
 async function sendToday(env, cfg, chatId) {
   const lang = langOf(cfg, chatId), now = today(), slot = hourNow() < 16 ? '12' : hourNow() < 20 ? '16' : '20';
@@ -301,10 +301,38 @@ async function onMessage(env, msg) {
   if (is('/ertaga', '/tomorrow')) {
     const nk = nextMenuDay(date) || DAYS.find((d) => d > date);
     if (!nk) return tg(env, 'sendMessage', { chat_id: chatId, text: T(lang, 'Ertangi menyu hali kiritilmagan.', 'The next menu has not been added yet.') });
-    const m = MENU[nk];
-    return tg(env, 'sendMessage', { chat_id: chatId, parse_mode: 'HTML', reply_markup: openButton(cfg, lang, nk), text: '<b>📅 ' + fd(lang, nk, true) + '</b>\n\n🌅 ' + h(dn(lang, m.ertalab)) + '\n' + m.tushlik.map((x) => '🍚 ' + h(dn(lang, x))).join('\n') + (m.kechki ? '\n🍎 ' + h(dn(lang, m.kechki)) : '') });
+    return tg(env, 'sendMessage', { chat_id: chatId, parse_mode: 'HTML', reply_markup: openButton(cfg, lang, nk), text: dayText(lang, nk) });
   }
+  if (is('/menyu', '/menu')) return sendMonthPdf(env, cfg, chatId, langOf(cfg, chatId), date);
   return sendToday(env, cfg, chatId);
+}
+
+// ---- printable month table (PDF files are served from public/files) ----
+function dayText(lang, nk) {
+  const m = MENU[nk];
+  return '<b>📅 ' + fd(lang, nk, true) + '</b>' + (m.label ? ' ✨ ' + h(lang === 'en' ? EN.label[m.label] || m.label : m.label) : '') + '\n\n🌅 ' + h(dn(lang, m.ertalab)) + '\n' + m.tushlik.map((x) => '🍚 ' + h(dn(lang, x))).join('\n') + (m.kechki ? '\n🍎 ' + h(dn(lang, m.kechki)) : '') +
+    '\n\n' + T(lang, '⚠️ Allergenlar: ', '⚠️ Allergens: ') + h(alg(lang, m.allergen)) + (m.derived ? '\n' + T(lang, "ℹ️ <i>Bog'cha jadvalida yo'q, o'xshash taomlardan tuzildi.</i>", 'ℹ️ <i>Not in the daycare schedule, made from similar dishes.</i>') : '');
+}
+const PDF_MONTHS = ['2026-12'];
+async function sendMonthPdf(env, cfg, chatId, lang, date) {
+  const ym = PDF_MONTHS.indexOf(date.slice(0, 7)) >= 0 ? date.slice(0, 7) : PDF_MONTHS[PDF_MONTHS.length - 1];
+  const p = parts(ym + '-01'), name = D(lang).OY[p.m - 1];
+  const caption = T(lang, '📄 <b>' + name.charAt(0).toUpperCase() + name.slice(1) + ' ' + p.y + '</b> uchun halol menyu jadvali. Chop etish mumkin 🖨', '📄 Halal menu table for <b>' + name + ' ' + p.y + '</b>. Ready to print 🖨');
+  const r = await tg(env, 'sendDocument', { chat_id: chatId, document: cfg.url + '/files/menu-' + ym + '-' + lang + '.pdf', caption, parse_mode: 'HTML' });
+  if (!r.ok) await tg(env, 'sendMessage', { chat_id: chatId, parse_mode: 'HTML', text: caption + '\n' + cfg.url + '/files/menu-' + ym + '-' + lang + '.pdf' });
+}
+// Sends the new month's table and the next day's menu to everyone once, on the first event after deploy.
+const SHARE_KEY = 'share:2026-12:v1';
+async function shareOnce(env) {
+  const cfg = await getCfg(env); if (!cfg.url || !Object.keys(cfg.chats).length) return;
+  if (await db(env).get(SHARE_KEY)) return;
+  await db(env).put(SHARE_KEY, '1');
+  const now = today(), nk = MENU[now] ? target(now) : DAYS.find((d) => d > now);
+  for (const id of Object.keys(cfg.chats)) {
+    const lang = langOf(cfg, id);
+    await sendMonthPdf(env, cfg, id, lang, nk || now);
+    if (nk) await tg(env, 'sendMessage', { chat_id: id, parse_mode: 'HTML', reply_markup: openButton(cfg, lang, nk), text: T(lang, '🍳 <b>Ertangi menyu</b>', "🍳 <b>Tomorrow's menu</b>") + '\n' + dayText(lang, nk) });
+  }
 }
 
 // ---- mini app: checks that the request really comes from Telegram and from an approved person ----
@@ -341,7 +369,7 @@ async function api(env, req, path) {
 async function setup(env, origin) {
   const cfg = await getCfg(env); cfg.url = origin; await saveCfg(env, cfg);
   const hook = await tg(env, 'setWebhook', { url: origin + '/tg', secret_token: await webhookSecret(env), allowed_updates: ['message', 'callback_query'] });
-  const cmds = [{ command: 'bugun', description: "Bugungi ro'yxat / Today's list" }, { command: 'ertaga', description: 'Ertangi menyu / Tomorrow' }, { command: 'til', description: 'Til / Language' }];
+  const cmds = [{ command: 'bugun', description: "Bugungi ro'yxat / Today's list" }, { command: 'ertaga', description: 'Ertangi menyu / Tomorrow' }, { command: 'menyu', description: 'Oylik jadval PDF / Month table PDF' }, { command: 'til', description: 'Til / Language' }];
   const c = await tg(env, 'setMyCommands', { commands: cmds });
   await menuButton(env, cfg, null, 'uz');
   for (const id of Object.keys(cfg.chats)) await menuButton(env, cfg, id, langOf(cfg, id));
@@ -349,7 +377,7 @@ async function setup(env, origin) {
 }
 
 export default {
-  async fetch(req, env) {
+  async fetch(req, env, ctx) {
     const url = new URL(req.url), p = url.pathname.replace(/\/+$/, '').toLowerCase() || '/';
     try {
       if (p === '/app') return new Response(url.searchParams.get('l') === 'en' ? APP_EN : APP_UZ, { headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' } });
@@ -357,6 +385,7 @@ export default {
       if (p === '/tg' && req.method === 'POST') {
         if (req.headers.get('x-telegram-bot-api-secret-token') !== (await webhookSecret(env))) return new Response('no', { status: 403 });
         const u = await req.json();
+        if (ctx) ctx.waitUntil(shareOnce(env).catch((e) => console.error(e)));
         try { if (u.callback_query) await onCallback(env, u.callback_query); else if (u.message) await onMessage(env, u.message); } catch (e) { console.error(e); }
         return new Response('ok');
       }
@@ -368,6 +397,7 @@ export default {
   async scheduled(event, env, ctx) {
     const hr = new Date(event.scheduledTime).getUTCHours();
     const slot = { 3: '12', 7: '16', 11: '20' }[hr];
+    await shareOnce(env).catch((e) => console.error(e));
     ctx.waitUntil(slot ? sendSlot(env, slot) : hr === 12 ? send21(env) : Promise.resolve());
   },
 };
