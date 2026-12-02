@@ -276,9 +276,20 @@ async function onCallback(env, q) {
 }
 
 async function onMessage(env, msg) {
-  if (!msg.chat || msg.chat.type !== 'private') return;
+  if (!msg.chat) return;
   const chatId = String(msg.chat.id), text = (msg.text || '').trim(), name = (msg.from && msg.from.first_name) || 'Mehmon';
   const cfg = await getCfg(env), is = (...c) => c.some((x) => text.indexOf(x) === 0);
+  // In a group the bot only answers the admin: /menyu posts the month table and the next day's menu there.
+  if (msg.chat.type === 'group' || msg.chat.type === 'supergroup') {
+    if (!msg.from || String(msg.from.id) !== cfg.owner) return;
+    const lang = langOf(cfg, cfg.owner), now = today(), nk = MENU[now] ? target(now) : DAYS.find((d) => d > now);
+    if (is('/menyu', '/menu')) {
+      await sendMonthPdf(env, cfg, chatId, lang, nk || now);
+      if (nk) await tg(env, 'sendMessage', { chat_id: chatId, parse_mode: 'HTML', text: T(lang, '🍳 <b>Ertangi menyu</b>', "🍳 <b>Tomorrow's menu</b>") + '\n' + dayText(lang, nk) });
+    } else if (is('/ertaga', '/tomorrow') && nk) await tg(env, 'sendMessage', { chat_id: chatId, parse_mode: 'HTML', text: dayText(lang, nk) });
+    return;
+  }
+  if (msg.chat.type !== 'private') return;
   if (!cfg.owner && is('/start')) { cfg.owner = chatId; cfg.start = today(); cfg.chats[chatId] = name; await saveCfg(env, cfg); }
   if (!cfg.chats[chatId]) {
     if (!is('/start')) return;
